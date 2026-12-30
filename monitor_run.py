@@ -166,7 +166,7 @@ MAX_NEW_PER_RUN = int(os.environ.get("MAX_NEW_PER_RUN", "200").strip() or "200")
 TIME_BUDGET_MIN = float(os.environ.get("TIME_BUDGET_MIN", "45").strip() or "45")
 # 只归档该日期(北京时间)起的新作品；更早作品直接跳过，避免新账号历史作品吃光时间预算。
 # 留空表示不过滤（本地监控默认行为不变）。
-MIN_PUB_DATE = os.environ.get("MIN_PUB_DATE", "2026-12-28").strip()
+MIN_PUB_DATE = os.environ.get("MIN_PUB_DATE", "").strip()
 # 单个媒体文件的下载总时长上限(秒)。慢速大文件会拖垮整轮时间预算,
 # 超时即放弃该文件(下轮再试), 保证本轮能按时收尾并落盘。
 DL_TIMEOUT = float(os.environ.get("DL_TIMEOUT", "240").strip() or "240")
@@ -176,6 +176,26 @@ DL_TIMEOUT = float(os.environ.get("DL_TIMEOUT", "240").strip() or "240")
 #   1) 每条作品最多补抓一次(成功后标记 rec["bf"]=1，永不重试)
 #   2) 每轮总次数有硬上限
 MISSING_FIX_MAX = int(os.environ.get("MISSING_FIX_MAX", "30").strip() or "0")
+# NAS 全账号盘点出的缺失作品清单：清单内 aid 强制补抓（不受 known / MIN_PUB_DATE 限制）
+FORCE_FILE = ROOT / "missing_works.json"
+FORCE_AIDS = set()
+try:
+    if FORCE_FILE.exists():
+        _fw = json.loads(FORCE_FILE.read_text("utf-8", errors="ignore"))
+        FORCE_AIDS = {str(x.get("aid")) for x in (_fw.get("works") or []) if x.get("aid")}
+except Exception as _e:
+    print(f"!! 读取 missing_works.json 失败(忽略): {_e}")
+
+def _save_force_file():
+    try:
+        if not FORCE_FILE.exists():
+            return
+        obj = json.loads(FORCE_FILE.read_text("utf-8", errors="ignore"))
+        obj["works"] = [x for x in (obj.get("works") or []) if str(x.get("aid")) in FORCE_AIDS]
+        obj["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        FORCE_FILE.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as _e:
+        print(f"!! 写回 missing_works.json 失败(忽略): {_e}")
 _RUN_START = time.time()
 
 
@@ -810,7 +830,7 @@ def main() -> int:
             if not aid:
                 continue
             media = select_media(a)
-            if aid in known:
+            if aid in known and str(aid) not in FORCE_AIDS:
                 # 补抓: 已 known 作品云端可能缺 live 动态视频等媒体。
                 # 注意: 每条作品最多补抓一次(rec["bf"])，且每轮总量有上限，
                 # 否则判定条件一旦失真就会变成每轮无限重试、吃掉整轮预算。
@@ -920,6 +940,9 @@ def main() -> int:
                 if archived:
                     all_new.append((nick, desc, media[0][2], len(saved),
                                     post_url, cov))
+                    if str(aid) in FORCE_AIDS:
+                        FORCE_AIDS.discard(str(aid))
+                        _save_force_file()
             _flush()  # 每处理完一条立即落盘, 防止中断丢失进度
         _flush()
         total_known += len(known)
