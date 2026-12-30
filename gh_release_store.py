@@ -53,13 +53,13 @@ _INDEX_REFRESH_GAP = 120  # 秒
 
 # 单个 release 的 附件名 -> 直链 缓存。422 撞名时只翻这一个 release，
 # 且每个 release 只翻一次，避免反复全量列取。
-_release_names = {}
+_release_names_cache = {}
 
 
 def _release_names(rid):
     """懒加载某个 release 的 附件名 -> 直链（命中缓存直接返回）。"""
-    if rid in _release_names:
-        return _release_names[rid]
+    if rid in _release_names_cache:
+        return _release_names_cache[rid]
     names = {}
     for page in range(1, 13):
         try:
@@ -79,7 +79,7 @@ def _release_names(rid):
                 names.setdefault(n, a.get("browser_download_url", ""))
         if len(batch) < 100:
             break
-    _release_names[rid] = names
+    _release_names_cache[rid] = names
     return names
 
 # 最近一次失败的结构化信息（供上层区分「权限不足 / 网络抖动 / 撞名」）
