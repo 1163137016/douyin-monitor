@@ -166,7 +166,7 @@ MAX_NEW_PER_RUN = int(os.environ.get("MAX_NEW_PER_RUN", "200").strip() or "200")
 TIME_BUDGET_MIN = float(os.environ.get("TIME_BUDGET_MIN", "45").strip() or "45")
 # 只归档该日期(北京时间)起的新作品；更早作品直接跳过，避免新账号历史作品吃光时间预算。
 # 留空表示不过滤（本地监控默认行为不变）。
-MIN_PUB_DATE = os.environ.get("MIN_PUB_DATE", "").strip()
+MIN_PUB_DATE = os.environ.get("MIN_PUB_DATE", "2026-12-28").strip()
 # 单个媒体文件的下载总时长上限(秒)。慢速大文件会拖垮整轮时间预算,
 # 超时即放弃该文件(下轮再试), 保证本轮能按时收尾并落盘。
 DL_TIMEOUT = float(os.environ.get("DL_TIMEOUT", "240").strip() or "240")
@@ -874,7 +874,7 @@ def main() -> int:
                 continue
             # 只归档 MIN_PUB_DATE 起的新作品。runner 时区为 UTC, +8h 转北京时间,
             # 避免北京时间 00:00-08:00 的作品被误判成前一天而漏掉。
-            if MIN_PUB_DATE:
+            if MIN_PUB_DATE and str(aid) not in FORCE_AIDS:
                 _ct = a.get("create_time") or 0
                 _pub_day = (time.strftime("%Y-%m-%d", time.gmtime(_ct + 8 * 3600))
                             if _ct else "")
