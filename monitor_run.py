@@ -164,6 +164,9 @@ MAX_NEW_PER_RUN = int(os.environ.get("MAX_NEW_PER_RUN", "200").strip() or "200")
 # 正常执行。避免像"被 job 超时硬杀"那样导致本轮进度全部丢失。
 # 默认 45 分钟, 留出余量给缓存上传与 Pages 部署。
 TIME_BUDGET_MIN = float(os.environ.get("TIME_BUDGET_MIN", "45").strip() or "45")
+# 只归档该日期(北京时间)起的新作品；更早作品直接跳过，避免新账号历史作品吃光时间预算。
+# 留空表示不过滤（本地监控默认行为不变）。
+MIN_PUB_DATE = os.environ.get("MIN_PUB_DATE", "").strip()
 # 单个媒体文件的下载总时长上限(秒)。慢速大文件会拖垮整轮时间预算,
 # 超时即放弃该文件(下轮再试), 保证本轮能按时收尾并落盘。
 DL_TIMEOUT = float(os.environ.get("DL_TIMEOUT", "240").strip() or "240")
@@ -849,6 +852,14 @@ def main() -> int:
                 known.add(aid)  # 确实没有可下媒体的, 不必反复重试
                 _flush()
                 continue
+            # 只归档 MIN_PUB_DATE 起的新作品。runner 时区为 UTC, +8h 转北京时间,
+            # 避免北京时间 00:00-08:00 的作品被误判成前一天而漏掉。
+            if MIN_PUB_DATE:
+                _ct = a.get("create_time") or 0
+                _pub_day = (time.strftime("%Y-%m-%d", time.gmtime(_ct + 8 * 3600))
+                            if _ct else "")
+                if _pub_day and _pub_day < MIN_PUB_DATE:
+                    continue
             # 此前已归档过的作品: 直接复用云端直链, 不再重复下载
             reused = try_reuse_archived(a, sec, media) if store_on else []
             if reused:
