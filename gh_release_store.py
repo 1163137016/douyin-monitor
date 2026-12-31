@@ -266,12 +266,12 @@ def ensure_release():
 
 def begin_batch():
     """本轮首次真正需要上传新附件时调用：立刻新建 works-N Release。"""
-    global _cur_id, _cur_count, _batch_created
+    global _cur_tag, _cur_id, _cur_count, _batch_created
     if not ensure_release():
         return False
     if _cur_id is not None:
         return True
-    tag, rid = _create_release(_tag_index(_cur_tag))
+    tag, rid = _create_release(_tag_index(_cur_tag) or 1)
     if not rid:
         return False
     _cur_tag, _cur_id, _cur_count = tag, rid, 0
