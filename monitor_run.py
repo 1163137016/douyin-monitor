@@ -315,12 +315,21 @@ def select_media(aweme: dict):
         if urls:
             return urls
     # 2) 视频: 无 images 时 play/download_addr 即视频直链(可能无后缀)
+    # 视频：优先无水印播放流 play_addr（1080p 原画直链）；
+    # download_addr 是带水印的 720p 分享转码（watermark=1 / suffix logo），仅作兜底。
     v = aweme.get("video") or {}
-    for key in ("download_addr", "play_addr"):
-        node = v.get(key) or {}
-        for u in node.get("url_list", []):
-            if u and not u.lower().endswith((".mp3", ".m4a", ".aac")):
-                return [(u, "mp4", "video")]
+    for key in ("play_addr", "play_addr_h264", "download_addr"):
+        ul = (v.get(key) or {}).get("url_list") or []
+        cand = next((u for u in ul if u and "douyinvod.com" in u
+                     and "/aweme/v1/play" not in u
+                     and "watermark=1" not in u
+                     and not u.lower().endswith((".mp3", ".m4a", ".aac"))), None)
+        if not cand:
+            cand = next((u for u in ul if u and "watermark=1" not in u
+                         and "/aweme/v1/play" not in u
+                         and not u.lower().endswith((".mp3", ".m4a", ".aac"))), None)
+        if cand:
+            return [(cand, "mp4", "video")]
     return []
 
 
