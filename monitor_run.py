@@ -748,6 +748,72 @@ def main() -> int:
                      else "GitHub Releases（本仓库附件）" if store_on
                      else "本地目录（未启用云端存储）")
     print(f"==> 存储模式: {backend_label}")
+
+    # === NAS 定向补抓单账号 (target_account.json) ===
+    try:
+        _tf = ROOT / "target_account.json"
+        if _tf.exists():
+            _t = json.loads(_tf.read_text("utf-8"))
+            _sec = (_t.get("sec_uid") or "").strip()
+            _since = (_t.get("since") or "").strip()
+            if _sec and COOKIE:
+                print(f"==> [定向补抓] sec={_sec} since={_since}")
+                _cookie = parse_cookie(COOKIE)
+                _sess = Session(impersonate="chrome")
+                DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                STATE_DIR.mkdir(parents=True, exist_ok=True)
+                _st = load_account_state(_sec)
+                _known = set(_st.get("known", []))
+                _awemes = fetch_post_list(_sess, _cookie, _sec)
+                _rows, _added, _failed = [], [], []
+                for _a in _awemes:
+                    _aid = str(_a.get("aweme_id") or "")
+                    _ct = _a.get("create_time") or 0
+                    _pub = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ct + 8 * 3600)) if _ct else ""
+                    _desc = (_a.get("desc") or "").replace("\n", " ")[:140]
+                    _rows.append({"aid": _aid, "pub": _pub, "desc": _desc, "known": _aid in _known})
+                    if _aid in _known or (_since and _pub < _since):
+                        continue
+                    _media = select_media(_a)
+                    if not _media:
+                        continue
+                    _saved = download_work(_sess, _cookie, _a, _sec)
+                    if not _saved:
+                        _failed.append(_aid)
+                        continue
+                    _items = archive_work(_saved)
+                    if _items:
+                        _nick = _sanitize((_a.get("author") or {}).get("nickname", _sec[:8]))
+                        _capf = _saved[0].parent / "文案.txt"
+                        _st.setdefault("works", {})
+                        _st["works"][_aid] = {
+                            "nick": _nick,
+                            "desc": _sanitize(_a.get("desc", "") or "无标题"),
+                            "pub": _pub,
+                            "ts": _ct,
+                            "kind": ("live" if any(m[2] == "video" for m in _media)
+                                     and _media[0][2] != "video" else _media[0][2]),
+                            "items": [{"type": t, "url": u} for t, u in _items],
+                            "caption": _capf.read_text("utf-8", errors="ignore") if _capf.exists() else "",
+                        }
+                        _known.add(_aid)
+                        _added.append(_aid)
+                        save_account_state(_sec, _st)
+                    else:
+                        _failed.append(_aid)
+                _st["known"] = sorted(_known)
+                _st["last_run"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                save_account_state(_sec, _st)
+                (ROOT / "probe_result.json").write_text(json.dumps(
+                    {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "sec": _sec,
+                     "upstream": len(_rows), "added": _added, "failed": _failed,
+                     "rows": _rows[:60]}, ensure_ascii=False, indent=1), encoding="utf-8")
+                (ROOT / "run_new_count.txt").write_text(str(len(_added)), "utf-8")
+                print(f"==> [定向补抓完成] 上游 {len(_rows)} 条, 新增 {len(_added)} 条, 失败 {len(_failed)} 条")
+                return 0
+    except Exception as _e:
+        print(f"!! [定向补抓异常] {type(_e).__name__}: {_e}")
+
     # 旧视频 MIME 修正: 把此前被存成 application/octet-stream 的视频以正确
     # video/mp4 重传回原 release(直链 URL 不变), 让画廊能内嵌播放。
     if store_on:
