@@ -893,6 +893,75 @@ def main() -> int:
                     print(f"[PROBE2] {_label} ERR {type(_e).__name__} {str(_e)[:90]}", flush=True)
     except Exception as _e:
         print(f"[PROBE2] fatal {type(_e).__name__} {str(_e)[:120]}", flush=True)
+
+    # === 列表停更根因探测 ===
+    try:
+        import random, string
+        _pf = ROOT / "probe_sources.json"
+        if _pf.exists():
+            _pc = json.loads(_pf.read_text("utf-8", errors="ignore"))
+            _sec = str(_pc.get("sec") or "")
+            _aid = str(_pc.get("aid") or "")
+            _aid2 = str(_pc.get("aid2") or "")
+            _hdr = {"User-Agent": USERAGENT,
+                    "Referer": "https://www.douyin.com/?recommend=1",
+                    "Accept": "application/json, text/plain, */*",
+                    "uifid": cookie.get("UIFID", "")}
+            _api = "https://www.douyin.com/aweme/v1/web/aweme/post/"
+            _mst = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(130))
+            def _case(_name, _patch):
+                _p = _build_params(_sec, 0, cookie)
+                for _k, _v in _patch.items():
+                    if _v is None: _p.pop(_k, None)
+                    else: _p[_k] = _v
+                try:
+                    _sg = DOUK.sign_url(url=_api, query=_p, user_agent=USERAGENT, ms_token="")
+                    _r = session.get(_api + "?" + _sg, headers=_hdr, cookies=cookie,
+                                     proxies=PROXIES, timeout=18)
+                    _b = _r.content
+                    if _r.status_code != 200 or len(_b) < 100:
+                        print(f"[PREF] {_name} HTTP {_r.status_code} LEN {len(_b)}", flush=True)
+                        return
+                    _j = _r.json()
+                    _lst = _j.get("aweme_list") or []
+                    _ts = [int(a.get("create_time") or 0) for a in _lst]
+                    _mx = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(max(_ts))) if _ts else "-"
+                    _s = json.dumps(_j, ensure_ascii=False)
+                    print(f"[PREF] {_name} st={_j.get('status_code')} n={len(_lst)} max={_mx} "
+                          f"HIT1={_aid in _s} HIT2={_aid2 in _s} has_more={_j.get('has_more')}", flush=True)
+                except Exception as _e:
+                    print(f"[PREF] {_name} ERR {type(_e).__name__} {str(_e)[:80]}", flush=True)
+                time.sleep(0.5)
+
+            _case("base", {})
+            _case("mst", {"msToken": _mst})
+            _case("ver_new", {"version_code": "340100", "version_name": "34.1.0",
+                              "update_version_code": "200400", "msToken": _mst})
+            _case("ver_old", {"version_code": "250100", "version_name": "25.1.0",
+                              "update_version_code": "150300"})
+            _case("pvst0_mst", {"publish_video_strategy_type": "0", "msToken": _mst})
+            _case("from0", {"from_user_page": "0"})
+            _case("count35_mst", {"count": "35", "msToken": _mst})
+            _case("locate_mst", {"locate_query": "true", "msToken": _mst})
+            _case("minimal", {"locate_query": None, "show_live_replay_strategy": None,
+                              "need_time_list": None, "time_list_query": None,
+                              "whale_cut_token": None, "cut_version": None,
+                              "publish_video_strategy_type": None, "from_user_page": None})
+            _p = _build_params(_sec, 0, cookie)
+            _p.pop("sec_user_id", None); _p["sec_user_id"] = _sec; _p["source"] = "user_page"
+            try:
+                _sg = DOUK.sign_url(url="https://www.douyin.com/aweme/v1/web/user/profile/other/",
+                                    query=_p, user_agent=USERAGENT, ms_token="")
+                _r = session.get("https://www.douyin.com/aweme/v1/web/user/profile/other/?" + _sg,
+                                 headers=_hdr, cookies=cookie, proxies=PROXIES, timeout=18)
+                _u = (_r.json().get("user") or {})
+                print(f"[PREF] profile st={_r.json().get('status_code')} uid={_u.get('uid')} "
+                      f"nick={_u.get('nickname')} aweme_count={_u.get('aweme_count')} "
+                      f"follower={_u.get('follower_count')}", flush=True)
+            except Exception as _e:
+                print(f"[PREF] profile ERR {type(_e).__name__} {str(_e)[:80]}", flush=True)
+    except Exception as _e:
+        print(f"[PREF] fatal {type(_e).__name__} {str(_e)[:120]}", flush=True)
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
 
