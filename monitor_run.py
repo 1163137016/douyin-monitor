@@ -965,6 +965,14 @@ def main() -> int:
     except Exception:
         pass
 
+    # 记录本轮实际发布的 Release tag, 供 NAS 侧感知新批次
+    try:
+        tag = getattr(store, "cur_tag", lambda: "")() if store_on else ""
+        (ROOT / "run_release_tag.txt").write_text(tag or "", "utf-8")
+        if tag:
+            print(f"==> 本轮新 Releases 已发布: {tag}")
+    except Exception:
+        pass
     print(f"==> 完成, 本轮新增 {len(all_new)} 条, 各账号累计已知 {total_known} 条")
     return 0
 
