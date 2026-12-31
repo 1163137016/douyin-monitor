@@ -772,7 +772,7 @@ def main() -> int:
     try:
         _fw = json.loads(FORCE_FILE.read_text("utf-8", errors="ignore"))
         _detail_items = [x for x in (_fw.get("works") or [])
-                         if x.get("detail_fetch") and x.get("aid") and x.get("sec")]
+                         if x.get("detail_fetch") and x.get("aid")]
         if _detail_items:
             print(f"==> [按AID详情] 待探测 {len(_detail_items)} 条")
             for _x in _detail_items:
@@ -808,7 +808,7 @@ def main() -> int:
                         _j = _r.json()
                         _d = _j.get("aweme_detail") or {}
                         if _d:
-                            DETAIL_EXTRA.setdefault(_sec, []).append(_d)
+                            DETAIL_EXTRA.setdefault(str((_d.get("author") or {}).get("sec_uid") or _sec), []).append(_d)
                             _pub = time.strftime("%Y-%m-%d %H:%M:%S",
                                 time.gmtime((_d.get("create_time") or 0) + 8 * 3600))
                             print(f"    [按AID详情] 命中 {_aid} pub={_pub} "
