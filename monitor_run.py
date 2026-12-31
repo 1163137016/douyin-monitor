@@ -767,6 +767,59 @@ def main() -> int:
 
     cookie = parse_cookie(COOKIE)
     session = Session(impersonate="chrome")
+    # === 按作品 ID 直查详情：主页列表接口漏返的作品 ===
+    DETAIL_EXTRA = {}
+    try:
+        _fw = json.loads(FORCE_FILE.read_text("utf-8", errors="ignore"))
+        _detail_items = [x for x in (_fw.get("works") or [])
+                         if x.get("detail_fetch") and x.get("aid") and x.get("sec")]
+        if _detail_items:
+            print(f"==> [按AID详情] 待探测 {len(_detail_items)} 条")
+            for _x in _detail_items:
+                _aid = str(_x["aid"])
+                _sec = str(_x["sec"])
+                _hdr = {"User-Agent": USERAGENT,
+                        "Referer": "https://www.douyin.com/?recommend=1",
+                        "Accept": "application/json, text/plain, */*",
+                        "uifid": cookie.get("UIFID", "")}
+                for _host in ("https://www.douyin.com", "https://www.iesdouyin.com"):
+                    _api = _host + "/aweme/v1/web/aweme/detail/"
+                    _params = {
+                        "device_platform": "webapp", "aid": "6383",
+                        "channel": "channel_pc_web", "aweme_id": _aid,
+                        "update_version_code": "170400", "pc_client_type": "1",
+                        "pc_libra_divert": "Mac", "version_code": "290100",
+                        "version_name": "29.1.0", "cookie_enabled": "true",
+                        "screen_width": "1536", "screen_height": "864",
+                        "browser_language": "zh-CN", "browser_platform": "MacIntel",
+                        "browser_name": "Chrome", "browser_online": "true",
+                        "engine_name": "Blink", "os_name": "Mac OS",
+                        "platform": "PC", "downlink": "10",
+                        "uifid": cookie.get("UIFID", ""),
+                    }
+                    try:
+                        _signed = DOUK.sign_url(url=_api, query=_params,
+                                                user_agent=USERAGENT, ms_token="")
+                        _r = session.get(_api + "?" + _signed, headers=_hdr,
+                                         cookies=cookie, proxies=PROXIES, timeout=25)
+                        print(f"    [按AID详情] {_host} {_aid} HTTP {_r.status_code} LEN {len(_r.content)}")
+                        if _r.status_code != 200 or len(_r.content) < 100:
+                            continue
+                        _j = _r.json()
+                        _d = _j.get("aweme_detail") or {}
+                        if _d:
+                            DETAIL_EXTRA.setdefault(_sec, []).append(_d)
+                            _pub = time.strftime("%Y-%m-%d %H:%M:%S",
+                                time.gmtime((_d.get("create_time") or 0) + 8 * 3600))
+                            print(f"    [按AID详情] 命中 {_aid} pub={_pub} "
+                                  f"desc={(_d.get('desc') or '')[:60]}")
+                            break
+                        print(f"    [按AID详情] 空详情 status={_j.get('status_code')} "
+                              f"{_j.get('status_msg')}")
+                    except Exception as _e:
+                        print(f"    [按AID详情] 异常 {type(_e).__name__} {str(_e)[:120]}")
+    except Exception as _e:
+        print(f"!! [按AID详情] 读取清单失败(忽略): {_e}")
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -808,6 +861,9 @@ def main() -> int:
             save_account_state(sec, st)
 
         awemes = fetch_post_list(session, cookie, sec)
+        if DETAIL_EXTRA.get(sec):
+            awemes = DETAIL_EXTRA[sec] + (awemes or [])
+            print(f"    合并按AID详情 {len(DETAIL_EXTRA[sec])} 条")
         if awemes:
             # 用最新一条作品的作者昵称作为本账号显示别名, 改名后自动跟随
             live_nick = _sanitize(
