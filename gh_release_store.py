@@ -70,6 +70,7 @@ def _find_asset_anywhere(name: str) -> str:
     """
     global _full_index_done
     if not _full_index_done:
+        ok = False
         try:
             tags = []
             for page in range(1, 6):
@@ -77,7 +78,7 @@ def _find_asset_anywhere(name: str) -> str:
                                  headers=_headers(),
                                  params={"per_page": 100, "page": page}, timeout=30)
                 if r.status_code != 200:
-                    break
+                    raise RuntimeError(f"列取 release HTTP {r.status_code}")
                 batch = r.json()
                 if not batch:
                     break
@@ -85,14 +86,17 @@ def _find_asset_anywhere(name: str) -> str:
                          for rel in batch if _tag_index(rel.get("tag_name", "")) is not None]
                 if len(batch) < 100:
                     break
-            for tag, rid in tags:
-                names = _release_names(rid)
-                for n, u in names.items():
-                    _asset_index.setdefault(safe_name(n), u)
-            print(f"    [store] 全量附件索引已建立: {len(tags)} 个 release / {len(_asset_index)} 个附件")
+            if tags:
+                for tag, rid in tags:
+                    names = _release_names(rid)
+                    for n, u in names.items():
+                        _asset_index.setdefault(safe_name(n), u)
+                ok = True
+                print(f"    [store] 全量附件索引已建立: {len(tags)} 个 release / {len(_asset_index)} 个附件")
         except Exception as e:
-            print(f"    !! 建立全量附件索引失败(忽略): {e}")
-        _full_index_done = True
+            print(f"    !! 建立全量附件索引失败(下轮重试): {e}")
+        if ok:
+            _full_index_done = True
     return _asset_index.get(name, "")
 
 
@@ -156,15 +160,20 @@ def _list_releases():
     """
     out = []
     for page in range(1, 11):  # 最多 1000 个 release，足够
-        try:
-            r = requests.get(f"{API}/repos/{_REPO}/releases", headers=_headers(),
-                             params={"per_page": 100, "page": page}, timeout=30)
-            if r.status_code != 200:
-                break
-            batch = r.json()
-        except Exception as e:
-            print(f"    !! 列取 release 失败: {e}")
-            break
+        batch = None
+        for attempt in range(1, 4):
+            try:
+                r = requests.get(f"{API}/repos/{_REPO}/releases", headers=_headers(),
+                                 params={"per_page": 100, "page": page}, timeout=30)
+                if r.status_code == 200:
+                    batch = r.json()
+                    break
+                print(f"    !! 列取 release 第{attempt}次 HTTP {r.status_code}")
+            except Exception as e:
+                print(f"    !! 列取 release 第{attempt}次异常: {e}")
+            time.sleep(2 * attempt)
+        if batch is None:
+            return None  # 网络抖动：不要清空已有索引，也不要误判为 works-1
         if not batch:
             break
         for rel in batch:
@@ -253,6 +262,8 @@ def ensure_release():
     if _ready:
         return True
     all_rels = _list_releases()
+    if all_rels is None:
+        return False  # 网络抖动: 保留已有索引, 稍后重试
     _load_index(all_rels)
     mine = [r for r in all_rels if _tag_index(r["tag_name"]) is not None]
     mine.sort(key=lambda r: _tag_index(r["tag_name"]))
@@ -273,6 +284,7 @@ def begin_batch():
         return True
     tag, rid = _create_release(_tag_index(_cur_tag) or 1)
     if not rid:
+        _cur_id, _cur_count = None, 0
         return False
     _cur_tag, _cur_id, _cur_count = tag, rid, 0
     _batch_created = True
@@ -415,7 +427,7 @@ def upload(path: Path, key: str, retries: int = 3) -> str:
                 print(f"    [store] 附件已存在(422)但取不到直链, 改用新文件名重传: {asset_name}")
                 continue
             print(f"    !! GH release 上传失败(第{attempt}次) {name_try}: "
-                  f"HTTP {r.status_code} {r.text[:200]}")
+                  f"HTTP {r.status_code} {r.text[:600]}")
             LAST_ERROR.clear()
             LAST_ERROR.update({"status": r.status_code, "body": r.text[:300],
                                "name": name_try})
