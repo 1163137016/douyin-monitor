@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-31 10:43:27",
+ "ts": "2026-12-31 10:51:13",
  "note": "用户分享的猛牛妹妹图文作品，云端强制补抓",
  "works": [
   {
@@ -32,7 +32,8 @@
    "sec": "MS4wLjABAAAAXUxUkKPbgkyCrBOuKnb0kXnQppKCr2t7C2inhk9Xc0Q",
    "pub": "",
    "desc": "不管你是谁 请在猛牛身上先别下来 #驯服牛教程",
-   "reason": "nas_user_shared_link"
+   "reason": "nas_user_shared_link",
+   "detail_fetch": true
   }
  ]
 }
