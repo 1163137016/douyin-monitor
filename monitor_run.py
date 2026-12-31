@@ -825,6 +825,7 @@ def main() -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
 
     all_new = []  # (nick, desc, kind, n_files, post_url, cover)
+    HOMEPAGE_ROWS = []  # 本轮抖音主页列表原始快照(去重详情补抓)
     total_known = 0
     bf_used = [0]  # 本轮已执行的"补抓"次数（受 MISSING_FIX_MAX 限制）
 
@@ -862,6 +863,16 @@ def main() -> int:
             save_account_state(sec, st)
 
         awemes = fetch_post_list(session, cookie, sec)
+        for _a in (awemes or []):
+            _ct = _a.get("create_time") or 0
+            HOMEPAGE_ROWS.append({
+                "aid": str(_a.get("aweme_id") or ""),
+                "sec": sec,
+                "nick": ((_a.get("author") or {}).get("nickname") or "").strip(),
+                "pub": (time.strftime("%Y-%m-%d %H:%M:%S",
+                                      time.gmtime(_ct + 8 * 3600)) if _ct else ""),
+                "desc": (_a.get("desc") or "").replace("\n", " ").strip(),
+            })
         if DETAIL_EXTRA.get(sec):
             awemes = DETAIL_EXTRA[sec] + (awemes or [])
             print(f"    合并按AID详情 {len(DETAIL_EXTRA[sec])} 条")
@@ -1031,7 +1042,56 @@ def main() -> int:
     except Exception:
         pass
     print(f"==> 完成, 本轮新增 {len(all_new)} 条, 各账号累计已知 {total_known} 条")
+    _save_homepage_snapshot(HOMEPAGE_ROWS)
     return 0
+
+
+def _save_homepage_snapshot(rows):
+    """把本轮抖音主页列表原始快照写入仓库 homepage_snapshot.json，供 NAS 免风控巡检。"""
+    import base64 as _b64
+    import urllib.request as _ur
+    tok = os.environ.get("GITHUB_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not tok or not repo:
+        print("==> [主页快照] 缺少 GITHUB_TOKEN/REPO, 跳过")
+        return
+    url = f"https://api.github.com/repos/{repo}/contents/homepage_snapshot.json"
+    obj = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "source": "cloud_douyin_homepage",
+        "accounts": len({r.get("sec") for r in rows if r.get("sec")}),
+        "rows": rows,
+    }
+    content = _b64.b64encode(
+        json.dumps(obj, ensure_ascii=False).encode("utf-8")).decode("ascii")
+    for attempt in range(2):
+        try:
+            cur = {}
+            try:
+                _req = _ur.Request(url, headers={"Authorization": "Bearer " + tok,
+                                                 "Accept": "application/vnd.github+json",
+                                                 "User-Agent": "douyin-snapshot"})
+                with _ur.urlopen(_req, timeout=25) as _x:
+                    cur = json.loads(_x.read().decode("utf-8") or "{}")
+            except Exception:
+                pass
+            payload = {"message": "chore: update cloud homepage snapshot",
+                       "content": content}
+            if cur.get("sha"):
+                payload["sha"] = cur["sha"]
+            _req = _ur.Request(url, data=json.dumps(payload).encode("utf-8"),
+                               method="PUT",
+                               headers={"Authorization": "Bearer " + tok,
+                                        "Accept": "application/vnd.github+json",
+                                        "Content-Type": "application/json",
+                                        "User-Agent": "douyin-snapshot"})
+            with _ur.urlopen(_req, timeout=30) as _x:
+                _x.read()
+            print(f"==> [主页快照] 已写入 {len(rows)} 条 / {obj['accounts']} 账号")
+            return
+        except Exception as _e:
+            print(f"!! [主页快照] 写入重试 {attempt + 1}: {str(_e)[:120]}")
+            time.sleep(2)
 
 
 if __name__ == "__main__":
