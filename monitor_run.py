@@ -772,6 +772,7 @@ def main() -> int:
                     _pub = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ct + 8 * 3600)) if _ct else ""
                     _desc = (_a.get("desc") or "").replace("\n", " ")[:140]
                     _rows.append({"aid": _aid, "pub": _pub, "desc": _desc, "known": _aid in _known})
+                    print(f"    [UPSTREAM] {_aid} {_pub} {_desc} | known={_aid in _known}", flush=True)
                     if _aid in _known or (_since and _pub < _since):
                         continue
                     _media = select_media(_a)
