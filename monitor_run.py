@@ -1101,5 +1101,11 @@ if (ROOT / "browser_probe.json").exists():
     _bh.probe()
     sys.exit(0)
 
+# 云端分享页 H5 探针入口（存在 share_probe.json 时只跑探测，不执行监控）
+if (ROOT / "share_probe.json").exists():
+    import cloud_share_probe as _sp
+    _sp.probe()
+    sys.exit(0)
+
 if __name__ == "__main__":
     sys.exit(main())
