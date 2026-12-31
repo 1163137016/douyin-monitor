@@ -7,7 +7,9 @@
   - 单个附件 < 2 GiB
   - 单个 release 最多 1000 个附件
   - 但 release 总大小与下载带宽均无限制，且附件不计入仓库体积
-因此附件数用满时会自动新建下一个 release（works-1、works-2 …）。
+新规则：每轮监测到新作品或 NAS 提出具体作品补抓需求时，只要本轮有真实新附件
+上传，就立刻新建一个 release（works-N）并批量写入本轮全部媒体；单个 release
+附件数达到上限时自动续开下一个。没有新附件的轮次不会创建空 release。
 
 所需配置（均无需手动创建）：
   GITHUB_TOKEN       Actions 自动生成的令牌（需在 workflow 里显式注入 env）
@@ -41,6 +43,7 @@ _cur_tag = ""
 _cur_id = None
 _cur_count = 0
 _ready = False
+_batch_created = False
 
 # 附件名 -> 直链，用于上传前幂等复用（回灌时避免重复上传同名文件）
 _asset_index = {}
@@ -126,11 +129,12 @@ LAST_ERROR = {}
 
 def reload():
     """重新读取配置（本地 .env 场景用；Actions 已通过 env 注入）。"""
-    global _TOKEN, _REPO, _ready, _cur_tag, _cur_id, _cur_count
+    global _TOKEN, _REPO, _ready, _cur_tag, _cur_id, _cur_count, _batch_created
     _TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
     _REPO = os.environ.get("GITHUB_REPOSITORY", "").strip()
     _ready = False
     _cur_tag, _cur_id, _cur_count = "", None, 0
+    _batch_created = False
 
 
 def enabled() -> bool:
@@ -217,9 +221,11 @@ def _create_release(idx: int):
     """创建 works-<idx> release，成功返回 (tag, id)。"""
     tag = f"{TAG_PREFIX}{idx}"
     try:
+        cn_now = time.strftime("%Y-%m-%d %H:%M", time.gmtime(time.time() + 8 * 3600))
         r = requests.post(f"{API}/repos/{_REPO}/releases", headers=_headers(),
-                          json={"tag_name": tag, "name": f"作品归档 {tag}",
-                                "body": "抖音监控自动归档的作品媒体文件。"},
+                          json={"tag_name": tag,
+                                "name": f"作品归档 {tag} · {cn_now}（新作品批量发布）",
+                                "body": "本轮监测到新作品或 NAS 指定补抓后批量下载归档的作品媒体。"},
                           timeout=30)
         if r.status_code in (200, 201):
             return tag, r.json().get("id")
@@ -237,40 +243,70 @@ def _create_release(idx: int):
 
 
 def ensure_release():
-    """确定当前要写入的 release：复用最后一个未满的，否则新建。"""
+    """加载附件索引并确定本轮要写入的 works-N tag（不创建空 release）。
+
+    新规则：每轮工作流（云端监测到新作品 / NAS 指定补抓清单）一旦出现真实新
+    附件，立即新建一个 Release 并批量写入本轮全部媒体；不再往历史未填满的
+    works-27 里一直追加。peek/self_heal 只调用本函数，不会产生空 Release。
+    """
     global _cur_tag, _cur_id, _cur_count, _ready
     if _ready:
-        return _cur_id is not None
+        return True
     all_rels = _list_releases()
     _load_index(all_rels)
     mine = [r for r in all_rels if _tag_index(r["tag_name"]) is not None]
-    if mine:
-        mine.sort(key=lambda r: _tag_index(r["tag_name"]))
-        last = mine[-1]
-        if last["n_assets"] < MAX_ASSETS:
-            _cur_tag = last["tag_name"]
-            _cur_id = last["id"]
-            _cur_count = last["n_assets"]
-            _ready = True
-            return True
-        next_idx = _tag_index(last["tag_name"]) + 1
-    else:
-        next_idx = 1
-    tag, rid = _create_release(next_idx)
-    if rid:
-        _cur_tag, _cur_id, _cur_count = tag, rid, 0
-        _ready = True
+    mine.sort(key=lambda r: _tag_index(r["tag_name"]))
+    next_idx = (_tag_index(mine[-1]["tag_name"]) + 1) if mine else 1
+    _cur_tag = f"{TAG_PREFIX}{next_idx}"
+    _cur_id = None
+    _cur_count = 0
+    _ready = True
+    return True
+
+
+def begin_batch():
+    """本轮首次真正需要上传新附件时调用：立刻新建 works-N Release。"""
+    global _cur_id, _cur_count, _batch_created
+    if not ensure_release():
+        return False
+    if _cur_id is not None:
         return True
-    return False
+    tag, rid = _create_release(_tag_index(_cur_tag))
+    if not rid:
+        return False
+    _cur_tag, _cur_id, _cur_count = tag, rid, 0
+    _batch_created = True
+    print(f"    [store] 新批次 Releases 已发布: {_cur_tag}")
+    return True
+
+
+def _drop_empty_batch():
+    """若本轮新建的 Release 最终没有写入任何附件（撞名复用旧直链），删掉空壳。"""
+    global _cur_id, _cur_tag, _ready, _batch_created
+    if _cur_id is None or _cur_count > 0 or not _batch_created:
+        return
+    try:
+        requests.delete(f"{API}/repos/{_REPO}/releases/{_cur_id}",
+                        headers=_headers(), timeout=30)
+    except Exception as e:
+        print(f"    !! 删除空 Release 失败(忽略): {e}")
+    _cur_id, _cur_tag, _ready, _batch_created = None, "", False, False
+
+
+def cur_tag() -> str:
+    """返回本轮实际创建的 Release tag；未上传新附件时返回空串。"""
+    return _cur_tag if _cur_id is not None else ""
 
 
 def _next_release():
-    """当前 release 已满，新建下一个并切换过去。"""
-    global _cur_tag, _cur_id, _cur_count
+    """当前 release 附件已满，新建下一个并切换过去。"""
+    global _cur_tag, _cur_id, _cur_count, _batch_created
     idx = (_tag_index(_cur_tag) or 0) + 1
     tag, rid = _create_release(idx)
     if rid:
         _cur_tag, _cur_id, _cur_count = tag, rid, 0
+        _batch_created = True
+        print(f"    [store] 附件已满, 续开 Releases: {_cur_tag}")
         return True
     return False
 
@@ -319,10 +355,14 @@ def upload(path: Path, key: str, retries: int = 3) -> str:
     if not ensure_release():
         return ""
     asset_name = safe_name(key)
-    # 幂等: 同名附件此前已上传过（回灌历史作品时会大量遇到），直接复用已有直链
+    # 幂等: 同名附件此前已上传过（回灌历史作品时会大量遇到），直接复用已有直链，
+    # 不新建本轮 Release
     if asset_name in _asset_index:
         print(f"    [store] 附件已存在, 复用直链: {asset_name}")
         return _asset_index[asset_name]
+    # 新作品/新补抓媒体: 立刻发布本轮 Release, 后续文件批量写入同一个 tag
+    if not begin_batch():
+        return ""
 
     def name_for_try(n: int) -> str:
         """首次用原名；失败后加序号后缀，规避规范化撞名导致的 422。"""
@@ -358,6 +398,7 @@ def upload(path: Path, key: str, retries: int = 3) -> str:
                 url = (r.json().get("browser_download_url")
                        or public_url(name_try))
                 _asset_index[asset_name] = url
+                print(f"    [store] 已写入 {_cur_tag}: {name_try}")
                 return url
             if r.status_code == 422 and attempt == 1:
                 # 同名附件已存在(GitHub 规范化名字后撞名)。只翻「当前 release」
@@ -369,6 +410,7 @@ def upload(path: Path, key: str, retries: int = 3) -> str:
                 if hit:
                     _asset_index[asset_name] = hit
                     print(f"    [store] 附件已存在(422), 复用直链: {asset_name}")
+                    _drop_empty_batch()
                     return hit
                 print(f"    [store] 附件已存在(422)但取不到直链, 改用新文件名重传: {asset_name}")
                 continue
