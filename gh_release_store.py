@@ -142,8 +142,9 @@ def reload():
 
 
 def enabled() -> bool:
-    """令牌与仓库名齐全才视为可用；否则退回本地模式。"""
-    reload()
+    """令牌与仓库名齐全才视为可用；重复调用不重置本轮批次状态。"""
+    if not (_TOKEN and _REPO):
+        reload()
     return bool(_TOKEN and _REPO and "/" in _REPO)
 
 
