@@ -821,6 +821,78 @@ def main() -> int:
     except Exception as _e:
         print(f"!! [按AID详情] 读取清单失败(忽略): {_e}")
 
+
+    # === 自动发现源探测 2 ===
+    try:
+        _pf = ROOT / "probe_sources.json"
+        if _pf.exists():
+            _pc = json.loads(_pf.read_text("utf-8", errors="ignore"))
+            _sec = str(_pc.get("sec") or "")
+            _aid = str(_pc.get("aid") or "")
+            _aid2 = str(_pc.get("aid2") or "")
+            _nick = str(_pc.get("nick") or "")
+            _hdr = {"User-Agent": USERAGENT,
+                    "Referer": "https://www.douyin.com/?recommend=1",
+                    "Accept": "application/json, text/plain, */*",
+                    "uifid": cookie.get("UIFID", "")}
+            _common = _build_params(_sec, 0, cookie)
+            def _call(_label, _url, _params):
+                try:
+                    _sg = DOUK.sign_url(url=_url, query=_params, user_agent=USERAGENT, ms_token="")
+                    _r = session.get(_url + "?" + _sg, headers=_hdr, cookies=cookie,
+                                     proxies=PROXIES, timeout=18)
+                    _b = _r.content
+                    if _r.status_code != 200 or len(_b) < 100:
+                        print(f"[PROBE2] {_label} HTTP {_r.status_code} LEN {len(_b)} HIT1={_aid.encode() in _b} HIT2={_aid2.encode() in _b}", flush=True)
+                        return None
+                    _j = _r.json()
+                    _s = json.dumps(_j, ensure_ascii=False)
+                    _lst = _j.get("aweme_list") or _j.get("data") or []
+                    _ids = [str(x.get("aweme_id")) for x in _lst if isinstance(x, dict) and x.get("aweme_id")]
+                    print(f"[PROBE2] {_label} status={_j.get('status_code')} n={len(_lst)} "
+                          f"HIT1={_aid in _s} HIT2={bool(_aid2) and _aid2 in _s} ids={_ids[:3]} keys={list(_j.keys())[:8]}", flush=True)
+                    return _j
+                except Exception as _e:
+                    print(f"[PROBE2] {_label} ERR {type(_e).__name__} {str(_e)[:90]}", flush=True)
+                    return None
+
+            _p = dict(_common)
+            _p.pop("sec_user_id", None); _p.pop("max_cursor", None)
+            _p["sec_user_id"] = _sec
+            _p["source"] = "user_page"
+            _call("profile_other", "https://www.douyin.com/aweme/v1/web/user/profile/other/", _p)
+
+            _sp = dict(_common)
+            for _k in ["sec_user_id","max_cursor","locate_query","show_live_replay_strategy",
+                       "need_time_list","time_list_query","whale_cut_token","cut_version",
+                       "count","publish_video_strategy_type","from_user_page"]:
+                _sp.pop(_k, None)
+            _sp.update({"keyword": "不管你是谁 请在猛牛身上先别下来",
+                        "search_channel": "aweme_general", "sort_type": "0",
+                        "publish_time": "0", "search_source": "normal_search",
+                        "query_correct_type": "1", "is_filter_search": "0",
+                        "from_group_id": "", "offset": "0", "count": "20"})
+            _call("search_title", "https://www.douyin.com/aweme/v1/web/general/search/single/", _sp)
+
+            _sp2 = dict(_sp); _sp2["keyword"] = "猛牛妹妹"
+            _call("search_nick", "https://www.douyin.com/aweme/v1/web/general/search/single/", _sp2)
+
+            _p2 = dict(_common); _p2["max_cursor"] = "20"
+            _call("post_cursor20", "https://www.douyin.com/aweme/v1/web/aweme/post/", _p2)
+
+            for _label, _u in [
+                ("h5_user_info", "https://www.iesdouyin.com/web/api/v2/user/info/?sec_uid=" + _sec),
+                ("user_ssr_note", "https://www.douyin.com/user/" + _sec + "?showTab=post"),
+            ]:
+                try:
+                    _r = session.get(_u, headers={"User-Agent": USERAGENT}, cookies=cookie,
+                                     proxies=PROXIES, timeout=18)
+                    print(f"[PROBE2] {_label} HTTP {_r.status_code} LEN {len(_r.content)} "
+                          f"HIT1={_aid.encode() in _r.content} HIT2={_aid2.encode() in _r.content}", flush=True)
+                except Exception as _e:
+                    print(f"[PROBE2] {_label} ERR {type(_e).__name__} {str(_e)[:90]}", flush=True)
+    except Exception as _e:
+        print(f"[PROBE2] fatal {type(_e).__name__} {str(_e)[:120]}", flush=True)
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
 
