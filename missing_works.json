@@ -1,5 +1,5 @@
 {
- "ts": "2027-01-01 00:35:01",
+ "ts": "2027-01-01 01:05:02",
  "note": "NAS 抖音主页直查出的真实缺失作品，云端强制补抓",
  "works": [
   {
@@ -800,6 +800,14 @@
    "sec": "MS4wLjABAAAAXvCf3Kz0L7hWdbxbejKrV-378QgEV4kSsmtmW9PVIhIct4cVrfKrw3q82xE7VOzq",
    "pub": "2026-12-31 22:43:11",
    "desc": "2027天天开心",
+   "reason": "nas_douyin_homepage_check"
+  },
+  {
+   "aid": "7725512052421110601",
+   "account": "MS4wLjABAAAA4Km075oUWuWmd21xTLwsMdHt6PC0tplZZONt3P5Cypc",
+   "sec": "MS4wLjABAAAA4Km075oUWuWmd21xTLwsMdHt6PC0tplZZONt3P5Cypc",
+   "pub": "2027-01-01 00:52:23",
+   "desc": "此刻 来年 都幸福#新年快乐#2027 #跨年#跨年演唱会",
    "reason": "nas_douyin_homepage_check"
   }
  ]
