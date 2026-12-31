@@ -1043,7 +1043,14 @@ def main() -> int:
     except Exception:
         pass
     print(f"==> 完成, 本轮新增 {len(all_new)} 条, 各账号累计已知 {total_known} 条")
-    _save_homepage_snapshot(HOMEPAGE_ROWS)
+    # 优先用分享页 H5 巡检产出快照（最新作品完整），失败才回退被降级的 aweme/post
+    try:
+        import share_homepage as _sh
+        if not _sh.run(accounts, os.environ.get("DOUYIN_COOKIE", "")):
+            _save_homepage_snapshot(HOMEPAGE_ROWS)
+    except Exception as _e:
+        print(f"!! [分享页巡检] 异常, 回退旧快照: {str(_e)[:120]}")
+        _save_homepage_snapshot(HOMEPAGE_ROWS)
     return 0
 
 
@@ -1094,18 +1101,6 @@ def _save_homepage_snapshot(rows):
             print(f"!! [主页快照] 写入重试 {attempt + 1}: {str(_e)[:120]}")
             time.sleep(2)
 
-
-# 云端真浏览器探针入口（存在 browser_probe.json 时只跑探测，不执行监控）
-if (ROOT / "browser_probe.json").exists():
-    import browser_homepage as _bh
-    _bh.probe()
-    sys.exit(0)
-
-# 云端分享页 H5 探针入口（存在 share_probe.json 时只跑探测，不执行监控）
-if (ROOT / "share_probe.json").exists():
-    import cloud_share_probe as _sp
-    _sp.probe()
-    sys.exit(0)
 
 if __name__ == "__main__":
     sys.exit(main())
