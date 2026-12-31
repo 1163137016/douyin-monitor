@@ -56,36 +56,41 @@ _INDEX_REFRESH_GAP = 120  # 秒
 _release_names_cache = {}
 
 
-def _find_asset_anywhere(name: str) -> str:
-    """422 兜底：遍历所有 works-N release 的完整附件表（分页列全 + 缓存）。
+_full_index_done = False
 
-    GitHub 的 /releases 列表接口每个 release 只带前 30 个 assets，导致
-    _asset_index 覆盖不全；历史附件若落在别的 release 就会 422 却取不到直链。
+def _find_asset_anywhere(name: str) -> str:
+    """首次调用一次性建立全部 works-N release 的完整附件索引并缓存。
+
+    GitHub 的 /releases 列表接口每个 release 只带前 30 个 assets，
+    _asset_index 覆盖不全；这里通过 /releases/{id}/assets 分页列全，
+    只做一次，后续 422 直接命中内存缓存。
     """
-    try:
-        for page in range(1, 6):
-            r = requests.get(f"{API}/repos/{_REPO}/releases",
-                             headers=_headers(),
-                             params={"per_page": 100, "page": page}, timeout=30)
-            if r.status_code != 200:
-                break
-            batch = r.json()
-            if not batch:
-                break
-            for rel in batch:
-                tag = rel.get("tag_name", "")
-                if _tag_index(tag) is None:
-                    continue
-                hit = _release_names(rel.get("id")).get(name, "")
-                if hit:
-                    print(f"    [store] 跨 release 复用已有直链: {tag} / {name}")
-                    _asset_index[name] = hit
-                    return hit
-            if len(batch) < 100:
-                break
-    except Exception as e:
-        print(f"    !! 跨 release 查附件失败(忽略): {e}")
-    return ""
+    global _full_index_done
+    if not _full_index_done:
+        try:
+            tags = []
+            for page in range(1, 6):
+                r = requests.get(f"{API}/repos/{_REPO}/releases",
+                                 headers=_headers(),
+                                 params={"per_page": 100, "page": page}, timeout=30)
+                if r.status_code != 200:
+                    break
+                batch = r.json()
+                if not batch:
+                    break
+                tags += [(rel.get("tag_name", ""), rel.get("id"))
+                         for rel in batch if _tag_index(rel.get("tag_name", "")) is not None]
+                if len(batch) < 100:
+                    break
+            for tag, rid in tags:
+                names = _release_names(rid)
+                for n, u in names.items():
+                    _asset_index.setdefault(safe_name(n), u)
+            print(f"    [store] 全量附件索引已建立: {len(tags)} 个 release / {len(_asset_index)} 个附件")
+        except Exception as e:
+            print(f"    !! 建立全量附件索引失败(忽略): {e}")
+        _full_index_done = True
+    return _asset_index.get(name, "")
 
 
 def _release_names(rid):
@@ -365,8 +370,8 @@ def upload(path: Path, key: str, retries: int = 3) -> str:
                     _asset_index[asset_name] = hit
                     print(f"    [store] 附件已存在(422), 复用直链: {asset_name}")
                     return hit
-                print(f"    [store] 附件已存在(422)但取不到直链, 跳过: {asset_name}")
-                return ""
+                print(f"    [store] 附件已存在(422)但取不到直链, 改用新文件名重传: {asset_name}")
+                continue
             print(f"    !! GH release 上传失败(第{attempt}次) {name_try}: "
                   f"HTTP {r.status_code} {r.text[:200]}")
             LAST_ERROR.clear()
