@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -58,6 +59,7 @@ def fetch_browser_posts(sec_uid, cookie_raw, scrolls=2, wait_ms=6000, verbose=Tr
 
     cookie = parse_cookie(cookie_raw)
     captured = []
+    debug_urls = []
     with sync_playwright() as p:
         browser = launch_browser(p)
         if browser is None:
@@ -75,7 +77,13 @@ def fetch_browser_posts(sec_uid, cookie_raw, scrolls=2, wait_ms=6000, verbose=Tr
             page = ctx.new_page()
 
             def on_response(resp):
-                if "aweme/v1/web/aweme/post/" in resp.url:
+                u = resp.url
+                path = urllib.parse.urlparse(u).path
+                if "aweme" in path or "api" in path or "post" in path:
+                    if len(debug_urls) < 50:
+                        debug_urls.append((resp.status, path,
+                                           resp.headers.get("content-length", "?")))
+                if "aweme/v1/web/aweme/post/" in u:
                     try:
                         j = resp.json()
                         captured.append(j)
@@ -98,6 +106,10 @@ def fetch_browser_posts(sec_uid, cookie_raw, scrolls=2, wait_ms=6000, verbose=Tr
                 page.wait_for_timeout(2500)
             title = page.title()
             url = page.url
+            try:
+                body = page.inner_text("body")[:300].replace("\n", " ")
+            except Exception:
+                body = ""
         finally:
             ctx.close()
             browser.close()
@@ -110,7 +122,7 @@ def fetch_browser_posts(sec_uid, cookie_raw, scrolls=2, wait_ms=6000, verbose=Tr
                 seen.add(aid)
                 out.append(a)
     return out, {"responses": len(captured), "title": title[:80], "url": url[:120],
-                 "cookie_keys": len(cookie)}
+                 "cookie_keys": len(cookie), "body": body[:160], "urls": debug_urls}
 
 
 def probe():
@@ -119,12 +131,16 @@ def probe():
         sec = item["sec"]
         target = str(item.get("target") or "")
         rows, info = fetch_browser_posts(sec, os.environ.get("DOUYIN_COOKIE", ""),
-                                         scrolls=cfg.get("scrolls", 2))
+                                         scrolls=cfg.get("scrolls", 2),
+                                         wait_ms=cfg.get("wait_ms", 6000))
         pubs = sorted([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime((r.get("create_time") or 0) + 8 * 3600))
                        for r in rows], reverse=True)
         hit = any(str(r.get("aweme_id")) == target for r in rows)
-        print("[BROWSER_PROBE]", item.get("nick", ""), "info", info,
+        print("[BROWSER_PROBE]", item.get("nick", ""), "info",
+              {k: v for k, v in info.items() if k != "urls"},
               "rows", len(rows), "latest", pubs[:3], "TARGET_HIT", hit, flush=True)
+        for st, path, clen in info.get("urls", []):
+            print("   API", st, path, "len", clen, flush=True)
         for r in rows[:5]:
             print("   ", r.get("aweme_id"),
                   time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime((r.get("create_time") or 0) + 8 * 3600)),
