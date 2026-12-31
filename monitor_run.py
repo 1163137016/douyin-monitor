@@ -1095,5 +1095,11 @@ def _save_homepage_snapshot(rows):
             time.sleep(2)
 
 
+# 云端真浏览器探针入口（存在 browser_probe.json 时只跑探测，不执行监控）
+if (ROOT / "browser_probe.json").exists():
+    import browser_homepage as _bh
+    _bh.probe()
+    sys.exit(0)
+
 if __name__ == "__main__":
     sys.exit(main())
