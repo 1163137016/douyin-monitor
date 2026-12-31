@@ -820,6 +820,66 @@ def main() -> int:
                         print(f"    [按AID详情] 异常 {type(_e).__name__} {str(_e)[:120]}")
     except Exception as _e:
         print(f"!! [按AID详情] 读取清单失败(忽略): {_e}")
+
+    # === 多源发现探测（仅当 probe_sources.json 存在）===
+    try:
+        _pf = ROOT / "probe_sources.json"
+        if _pf.exists():
+            _pc = json.loads(_pf.read_text("utf-8", errors="ignore"))
+            _sec = str(_pc.get("sec") or "")
+            _aid = str(_pc.get("aid") or "")
+            _nick = str(_pc.get("nick") or "")
+            _hdr = {"User-Agent": USERAGENT,
+                    "Referer": "https://www.douyin.com/?recommend=1",
+                    "Accept": "application/json, text/plain, */*",
+                    "uifid": cookie.get("UIFID", "")}
+            _api = "https://www.douyin.com/aweme/v1/web/aweme/post/"
+            _cases = [
+                ("baseline", {}),
+                ("no_pvst", {"__del__": "publish_video_strategy_type"}),
+                ("pvst_0", {"publish_video_strategy_type": "0"}),
+                ("pvst_1", {"publish_video_strategy_type": "1"}),
+                ("pvst_3", {"publish_video_strategy_type": "3"}),
+                ("count_35", {"count": "35"}),
+                ("locate_true", {"locate_query": "true"}),
+                ("need_time_0", {"need_time_list": "0"}),
+            ]
+            for _name, _patch in _cases:
+                _p = _build_params(_sec, 0, cookie)
+                for _k, _v in _patch.items():
+                    if _k == "__del__":
+                        _p.pop(_v, None)
+                    else:
+                        _p[_k] = _v
+                try:
+                    _sg = DOUK.sign_url(url=_api, query=_p, user_agent=USERAGENT, ms_token="")
+                    _r = session.get(_api + "?" + _sg, headers=_hdr, cookies=cookie,
+                                     proxies=PROXIES, timeout=18)
+                    if _r.status_code != 200 or len(_r.content) < 100:
+                        print(f"[PROBE] {_name} HTTP {_r.status_code} LEN {len(_r.content)}", flush=True)
+                        continue
+                    _j = _r.json()
+                    _lst = _j.get("aweme_list") or []
+                    _ids = [str(a.get("aweme_id")) for a in _lst]
+                    _n_img = sum(1 for a in _lst if "images" in a)
+                    print(f"[PROBE] {_name} status={_j.get('status_code')} n={len(_lst)} "
+                          f"images={_n_img} HIT={_aid in _ids} first={_ids[:2]}", flush=True)
+                except Exception as _e:
+                    print(f"[PROBE] {_name} ERR {type(_e).__name__} {str(_e)[:80]}", flush=True)
+                time.sleep(0.6)
+            for _label, _u in [
+                ("user_ssr", f"https://www.douyin.com/user/{_sec}"),
+                ("h5_post", f"https://www.iesdouyin.com/web/api/v2/aweme/post/?sec_uid={_sec}&count=21&max_cursor=0&aid=6383"),
+            ]:
+                try:
+                    _r = session.get(_u, headers={"User-Agent": USERAGENT}, cookies=cookie,
+                                     proxies=PROXIES, timeout=18)
+                    print(f"[PROBE] {_label} HTTP {_r.status_code} LEN {len(_r.content)} "
+                          f"HIT={_aid.encode() in _r.content}", flush=True)
+                except Exception as _e:
+                    print(f"[PROBE] {_label} ERR {type(_e).__name__} {str(_e)[:80]}", flush=True)
+    except Exception as _e:
+        print(f"[PROBE] fatal {type(_e).__name__} {str(_e)[:120]}", flush=True)
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
 
