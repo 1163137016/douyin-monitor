@@ -56,6 +56,38 @@ _INDEX_REFRESH_GAP = 120  # 秒
 _release_names_cache = {}
 
 
+def _find_asset_anywhere(name: str) -> str:
+    """422 兜底：遍历所有 works-N release 的完整附件表（分页列全 + 缓存）。
+
+    GitHub 的 /releases 列表接口每个 release 只带前 30 个 assets，导致
+    _asset_index 覆盖不全；历史附件若落在别的 release 就会 422 却取不到直链。
+    """
+    try:
+        for page in range(1, 6):
+            r = requests.get(f"{API}/repos/{_REPO}/releases",
+                             headers=_headers(),
+                             params={"per_page": 100, "page": page}, timeout=30)
+            if r.status_code != 200:
+                break
+            batch = r.json()
+            if not batch:
+                break
+            for rel in batch:
+                tag = rel.get("tag_name", "")
+                if _tag_index(tag) is None:
+                    continue
+                hit = _release_names(rel.get("id")).get(name, "")
+                if hit:
+                    print(f"    [store] 跨 release 复用已有直链: {tag} / {name}")
+                    _asset_index[name] = hit
+                    return hit
+            if len(batch) < 100:
+                break
+    except Exception as e:
+        print(f"    !! 跨 release 查附件失败(忽略): {e}")
+    return ""
+
+
 def _release_names(rid):
     """懒加载某个 release 的 附件名 -> 直链（命中缓存直接返回）。"""
     if rid in _release_names_cache:
@@ -326,8 +358,9 @@ def upload(path: Path, key: str, retries: int = 3) -> str:
                 # 同名附件已存在(GitHub 规范化名字后撞名)。只翻「当前 release」
                 # 的附件表(带缓存)拿直链，不重建全量索引、也不改名重试——改名
                 # 重试会不断产生重复附件，让索引越来越臃肿、越跑越慢。
-                hit = _asset_index.get(asset_name) or \
-                    _release_names(_cur_id).get(asset_name, "")
+                hit = (_asset_index.get(asset_name)
+                       or _release_names(_cur_id).get(asset_name, "")
+                       or _find_asset_anywhere(asset_name))
                 if hit:
                     _asset_index[asset_name] = hit
                     print(f"    [store] 附件已存在(422), 复用直链: {asset_name}")
